@@ -12,19 +12,7 @@ declare global {
   }
 }
 
-const getApiKey = (isVeo = false) => {
-  if (isVeo) {
-    try {
-      // @ts-ignore
-      if (window['process']?.env?.API_KEY) return window['process'].env.API_KEY;
-    } catch (e) {}
-    try {
-      // @ts-ignore
-      if (typeof process !== 'undefined' && process['env']?.API_KEY) return process['env'].API_KEY;
-    } catch (e) {}
-    return ''; // Do not fall back to GEMINI_API_KEY for Veo
-  }
-
+const getApiKey = () => {
   try {
     if (process.env.GEMINI_API_KEY) return process.env.GEMINI_API_KEY;
   } catch (e) {}
@@ -60,11 +48,6 @@ export default function App() {
   const [images, setImages] = useState<{file: File, preview: string}[]>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const [activeTab, setActiveTab] = useState<'strategy' | 'video'>('strategy');
-  const [videoLoading, setVideoLoading] = useState(false);
-  const [videoUrl, setVideoUrl] = useState<string | null>(null);
-  const [videoError, setVideoError] = useState<string | null>(null);
-
   const regions = ['北美 (North America)', '东南亚 (Southeast Asia)', '中东 (Middle East)', '欧洲 (Europe)', '拉美 (Latin America)', '日韩 (Japan & Korea)'];
   const platforms = ['TikTok', 'Shopee Video', 'Instagram Reels', 'Amazon Video', 'Facebook Ads'];
 
@@ -91,7 +74,6 @@ export default function App() {
 
   const generateStrategy = async () => {
     if (images.length === 0 && !productInfo) return;
-    setActiveTab('strategy');
     setLoading(true);
     setResult('');
     try {
@@ -173,93 +155,6 @@ export default function App() {
       }
     } finally {
       setLoading(false);
-    }
-  };
-
-  const generateVideo = async () => {
-    if (images.length === 0 && !productInfo) return;
-
-    if (window.aistudio && !(await window.aistudio.hasSelectedApiKey())) {
-      try {
-        await window.aistudio.openSelectKey();
-      } catch (e) {
-        console.error("Failed to select API key", e);
-        return;
-      }
-    }
-
-    setActiveTab('video');
-    setVideoLoading(true);
-    setVideoUrl(null);
-    setVideoError(null);
-
-    try {
-      const currentApiKey = getApiKey(true);
-      const freshAi = new GoogleGenAI({ apiKey: currentApiKey });
-
-      let videoParams: any = {
-        model: 'veo-3.1-fast-generate-preview',
-        config: {
-          numberOfVideos: 1,
-          resolution: '1080p',
-          aspectRatio: platform.includes('TikTok') || platform.includes('Reels') || platform.includes('Shorts') ? '9:16' : '16:9'
-        }
-      };
-
-      videoParams.prompt = `Fast-paced 15-second high-quality commercial product video showcasing the item. Cinematic lighting, dynamic camera movement, highly engaging, quick cuts, 4k resolution. ${productInfo}`;
-
-      // Use the first image for video generation if available
-      if (images.length > 0) {
-        const base64Data = await new Promise<string>((resolve, reject) => {
-          const reader = new FileReader();
-          reader.readAsDataURL(images[0].file);
-          reader.onload = () => resolve((reader.result as string).split(',')[1]);
-          reader.onerror = error => reject(error);
-        });
-        videoParams.image = {
-          imageBytes: base64Data,
-          mimeType: images[0].file.type
-        };
-      }
-
-      let operation = await freshAi.models.generateVideos(videoParams);
-
-      while (!operation.done) {
-        await new Promise(resolve => setTimeout(resolve, 10000));
-        operation = await freshAi.operations.getVideosOperation({ operation: operation });
-      }
-
-      const downloadLink = operation.response?.generatedVideos?.[0]?.video?.uri;
-      if (downloadLink) {
-        const response = await fetch(downloadLink, {
-          method: 'GET',
-          headers: {
-            'x-goog-api-key': currentApiKey,
-          },
-        });
-        if (!response.ok) {
-          const errText = await response.text();
-          throw new Error(`Failed to download video: ${response.status} ${errText}`);
-        }
-        const blob = await response.blob();
-        const url = URL.createObjectURL(blob);
-        setVideoUrl(url);
-      } else {
-        throw new Error("Video generation failed: No URI returned.");
-      }
-    } catch (error: any) {
-      console.error(error);
-      const errorMessage = error.message || JSON.stringify(error);
-      if (errorMessage.includes("Requested entity was not found") || errorMessage.includes("PERMISSION_DENIED") || errorMessage.includes("403") || errorMessage.includes("API key")) {
-        setVideoError("API Key 错误或权限被拒绝。请确保您选择的 API Key 所属的 Google Cloud 项目已绑定结算账号并启用了 Generative Language API。");
-        if (window.aistudio) {
-          await window.aistudio.openSelectKey();
-        }
-      } else {
-        setVideoError("视频生成失败：" + errorMessage);
-      }
-    } finally {
-      setVideoLoading(false);
     }
   };
 
@@ -401,7 +296,7 @@ export default function App() {
             <div className="grid grid-cols-1 gap-3 pt-4 border-t border-white/10">
               <button
                 onClick={generateStrategy}
-                disabled={(images.length === 0 && !productInfo) || loading || videoLoading}
+                disabled={(images.length === 0 && !productInfo) || loading}
                 className="w-full py-4 rounded-xl bg-gradient-to-r from-[#FF3366] to-[#FF9933] text-white font-black uppercase tracking-wider text-lg hover:opacity-90 transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2 shadow-[0_0_20px_rgba(255,51,102,0.3)]"
               >
                 {loading ? (
@@ -416,24 +311,6 @@ export default function App() {
                   </>
                 )}
               </button>
-
-              <button
-                onClick={generateVideo}
-                disabled={images.length === 0 || loading || videoLoading}
-                className="w-full py-4 rounded-xl bg-[#1A1A1A] border border-white/20 text-white font-black uppercase tracking-wider text-lg hover:bg-[#222] transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
-              >
-                {videoLoading ? (
-                  <>
-                    <Loader2 className="animate-spin" size={24} />
-                    Veo3 生成15s商品视频...
-                  </>
-                ) : (
-                  <>
-                    <Play size={24} />
-                    生成15s商品展示视频
-                  </>
-                )}
-              </button>
             </div>
           </div>
         </div>
@@ -442,25 +319,15 @@ export default function App() {
         <div className="lg:col-span-8">
           <div className="h-full min-h-[700px] bg-[#111] border border-white/10 rounded-2xl p-6 relative flex flex-col shadow-2xl">
             
-            {/* Tabs */}
-            <div className="flex items-center gap-6 mb-6 pb-4 border-b border-white/10">
-              <button 
-                onClick={() => setActiveTab('strategy')}
-                className={`text-sm font-bold uppercase tracking-widest flex items-center gap-2 pb-2 border-b-2 transition-all ${activeTab === 'strategy' ? 'text-[#FF3366] border-[#FF3366]' : 'text-gray-500 border-transparent hover:text-gray-300'}`}
-              >
+            {/* Header / Actions */}
+            <div className="flex items-center justify-between mb-6 pb-4 border-b border-white/10">
+              <h3 className="text-sm font-bold uppercase tracking-widest flex items-center gap-2 text-[#FF3366]">
                 <Sparkles size={16} />
                 策略与提示词 (Strategy & Prompts)
-              </button>
-              <button 
-                onClick={() => setActiveTab('video')}
-                className={`text-sm font-bold uppercase tracking-widest flex items-center gap-2 pb-2 border-b-2 transition-all ${activeTab === 'video' ? 'text-white border-white' : 'text-gray-500 border-transparent hover:text-gray-300'}`}
-              >
-                <Video size={16} />
-                商品大片 (Veo 3)
-              </button>
+              </h3>
               
-              <div className="ml-auto">
-                {activeTab === 'strategy' && result && (
+              <div>
+                {result && (
                   <button
                     onClick={copyToClipboard}
                     className="flex items-center gap-1.5 text-xs font-medium text-gray-400 hover:text-white transition-colors bg-black px-3 py-1.5 rounded-md border border-white/10"
@@ -473,63 +340,16 @@ export default function App() {
             </div>
 
             <div className="flex-1 overflow-y-auto pr-2 custom-scrollbar">
-              {activeTab === 'strategy' ? (
-                result ? (
-                  <div className="markdown-body text-gray-300">
-                    <Markdown>{result}</Markdown>
-                  </div>
-                ) : (
-                  <div className="h-full flex flex-col items-center justify-center text-gray-600 space-y-4">
-                    <Globe size={48} strokeWidth={1} className="opacity-20" />
-                    <p className="text-sm font-mono uppercase tracking-widest">等待上传产品图与目标市场...</p>
-                    <p className="text-xs text-gray-700 max-w-xs text-center">AI 操盘手将进行深度地域背调，并输出本地化爆单策略。</p>
-                  </div>
-                )
+              {result ? (
+                <div className="markdown-body text-gray-300">
+                  <Markdown>{result}</Markdown>
+                </div>
               ) : (
-                videoLoading ? (
-                  <div className="h-full flex flex-col items-center justify-center text-white space-y-6">
-                    <Loader2 size={64} className="animate-spin opacity-50 text-[#FF3366]" />
-                    <div className="text-center space-y-2">
-                      <p className="text-lg font-bold tracking-widest uppercase text-white">Veo 3 正在生成 15s 商品视频</p>
-                      <p className="text-sm text-gray-400">15秒AI视频生成通常需要 1-3 分钟，请耐心等待...</p>
-                    </div>
-                  </div>
-                ) : videoError ? (
-                  <div className="h-full flex flex-col items-center justify-center text-red-400 space-y-4 p-6 text-center">
-                    <X size={48} className="text-red-500" />
-                    <p className="text-lg font-bold">生成失败</p>
-                    <p className="text-sm">{videoError}</p>
-                    <button 
-                      onClick={generateVideo}
-                      className="mt-4 px-6 py-2 bg-red-500/20 hover:bg-red-500/30 text-red-400 rounded-lg transition-colors"
-                    >
-                      重试
-                    </button>
-                  </div>
-                ) : videoUrl ? (
-                  <div className="h-full flex flex-col items-center justify-center">
-                    <video 
-                      src={videoUrl} 
-                      controls 
-                      autoPlay 
-                      loop 
-                      className="w-full max-h-[600px] rounded-xl shadow-[0_0_30px_rgba(255,51,102,0.2)] border border-[#FF3366]/30 bg-black" 
-                    />
-                    <a 
-                      href={videoUrl} 
-                      download="product-video.mp4" 
-                      className="mt-6 px-8 py-3 bg-white hover:bg-gray-200 text-black rounded-full text-sm font-black tracking-wider uppercase transition-colors flex items-center gap-2"
-                    >
-                      <Copy size={16} />
-                      下载视频
-                    </a>
-                  </div>
-                ) : (
-                  <div className="h-full flex flex-col items-center justify-center text-gray-600 space-y-4">
-                    <Video size={48} strokeWidth={1} className="opacity-20" />
-                    <p className="text-sm font-mono uppercase tracking-widest">需上传至少一张产品图以生成视频</p>
-                  </div>
-                )
+                <div className="h-full flex flex-col items-center justify-center text-gray-600 space-y-4">
+                  <Globe size={48} strokeWidth={1} className="opacity-20" />
+                  <p className="text-sm font-mono uppercase tracking-widest">等待上传产品图与目标市场...</p>
+                  <p className="text-xs text-gray-700 max-w-xs text-center">AI 操盘手将进行深度地域背调，并输出本地化爆单策略。</p>
+                </div>
               )}
             </div>
           </div>
